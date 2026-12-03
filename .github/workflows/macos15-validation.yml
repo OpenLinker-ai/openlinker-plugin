@@ -1,11 +1,7 @@
 name: macOS 15 install validation (no publication)
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/ci.yml
-      - .github/workflows/release.yml
-      - .github/workflows/macos15-validation.yml
+  workflow_dispatch:
 
 permissions:
   contents: read

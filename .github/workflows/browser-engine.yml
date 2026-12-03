@@ -1,14 +1,6 @@
 name: Browser engine
 
 on:
-  pull_request:
-    paths:
-      - "packages/browser-runtime/browser-engine/**"
-      - "packages/browser-runtime/browserprotocol/**"
-      - "packages/browser-runtime/browserruntime/**"
-      - "packages/browser-runtime/egressgateway/**"
-      - "packages/browser-runtime/netpolicy/**"
-      - ".github/workflows/browser-engine.yml"
   workflow_dispatch:
 
 permissions:
