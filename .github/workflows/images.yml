@@ -1,31 +1,6 @@
 name: Provider images
 
 on:
-  pull_request:
-    paths:
-      - "Dockerfile.providers"
-      - ".dockerignore"
-      - "Dockerfile.browser"
-      - "Dockerfile.browser.chrome"
-      - "Dockerfile.browser.native-chrome"
-      - "packages/browser-runtime/browser-engine/**"
-      - "packages/browser-runtime/native-chrome/**"
-      - "deploy/**"
-      - "cmd/**"
-      - "packages/**"
-      - "test/browser-image/**"
-      - "test/browser-provider-live/**"
-      - "test/release-images/**"
-      - "scripts/build-plugin-host.mjs"
-      - "internal/pluginhost/**"
-      - "scripts/build-agent-runtime-packages.mjs"
-      - "scripts/resolve-agent-node-module.mjs"
-      - "shared/skills/use-isolated-browser/**"
-      - "platforms/claude/openlinker/commands/use-isolated-browser.md"
-      - "package.json"
-      - "go.mod"
-      - "go.sum"
-      - ".github/workflows/images.yml"
   workflow_dispatch:
     inputs:
       publish_images:
