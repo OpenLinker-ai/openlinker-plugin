@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/providerprocess"
+	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/readonly"
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/skillpackages"
 	openlinker "github.com/OpenLinker-ai/openlinker-go"
 	"github.com/OpenLinker-ai/openlinker-plugin/packages/agent-adapters/skillfiles"
@@ -64,6 +65,7 @@ func skillPackageLauncher(bin string) bool {
 type loadedSkillPackage = skillpackages.Package
 
 type skillPackageProvider struct {
+	readOnly *readonly.Client
 	provider Provider
 	config   ProviderConfig
 }

@@ -3,8 +3,8 @@ module github.com/OpenLinker-ai/openlinker-plugin
 go 1.26.4
 
 require (
-	github.com/OpenLinker-ai/openlinker-agent-node v0.2.1-rc.6
-	github.com/OpenLinker-ai/openlinker-go v0.2.1-0.20261108071305-2c5fa0b19319
+	github.com/OpenLinker-ai/openlinker-agent-node v0.2.1-rc.6.0.20261230112430-4e496caaaa10
+	github.com/OpenLinker-ai/openlinker-go v0.2.1-0.20261230105406-9879f1cffee8
 	golang.org/x/sys v0.47.0
 )
 

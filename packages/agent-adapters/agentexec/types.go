@@ -6,19 +6,26 @@ import (
 	"errors"
 	"fmt"
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/agentdelegation"
+	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/agentprompt"
 	"strings"
 	"time"
 
+	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/readonly"
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/skillpackages"
 	openlinker "github.com/OpenLinker-ai/openlinker-go"
 )
 
 type ProviderConfig struct {
+	Original       *agentprompt.Source `json:"-"`
+	ClaudeBaseURL  string
+	ReadOnly       *readonly.Client `json:"-"`
+	interactions   agentdelegation.Interactions
 	boundMCPTools  []agentdelegation.BoundTool
 	boundMCPDigest string
 	// DisableSkillPackages is set by hosts whose provider process cannot read the private cache.
 	DisableSkillPackages bool
 	SkillPackageCache    skillpackages.Cache
+	DelegationBatch      bool
 	DelegationTargets    []string
 	DelegationProxyBin   string
 	DelegationBrokerRoot string
@@ -90,6 +97,8 @@ type ConversationMessage struct {
 }
 
 type RunContext struct {
+	Batches                    agentdelegation.Batches
+	Interactions               agentdelegation.Interactions
 	MCPSnapshot                any
 	BoundMCPTools              []agentdelegation.BoundTool
 	BoundMCPDigest             string
@@ -138,9 +147,22 @@ type Provider interface {
 type Handler struct{ Provider Provider }
 
 func NewHandler(config ProviderConfig) (Handler, error) {
+	client := config.ReadOnly
+	config.ReadOnly = nil
+	if client != nil && browserProfileEnabled(config) {
+		return Handler{}, openlinker.ErrRuntimeFeatureUnavailable
+	}
 	provider, err := NewProvider(config)
 	if err != nil {
 		return Handler{}, err
+	}
+	if client != nil {
+		wrapper, ok := provider.(skillPackageProvider)
+		if !ok {
+			return Handler{}, openlinker.ErrRuntimeFeatureUnavailable
+		}
+		wrapper.readOnly = client
+		provider = wrapper
 	}
 	return Handler{Provider: provider}, nil
 }
@@ -185,6 +207,19 @@ func (handler Handler) Handle(ctx context.Context, assignment openlinker.Runtime
 			resultErr = nil
 		}
 	}()
+	if readonly.Protected(assignment) {
+		wrapper, ok := handler.Provider.(skillPackageProvider)
+		if !ok || wrapper.readOnly == nil {
+			return openlinker.RuntimeResult{}, openlinker.ErrRuntimeFeatureUnavailable
+		}
+		return wrapper.readOnly.Handle(ctx, assignment)
+	}
+	if assignment.CanDelegateBatch() {
+		wrapper, ok := handler.Provider.(skillPackageProvider)
+		if !ok || !wrapper.config.DelegationBatch || browserProfileEnabled(wrapper.config) {
+			return openlinker.RuntimeResult{}, openlinker.ErrRuntimeDelegationUnsupported
+		}
+	}
 	assignmentMetadata := map[string]any(assignment.Metadata)
 	metadata := make(map[string]any, len(assignmentMetadata))
 	for key, value := range assignmentMetadata {
@@ -193,6 +228,8 @@ func (handler Handler) Handle(ctx context.Context, assignment openlinker.Runtime
 		}
 	}
 	run := RunContext{
+		Batches:           agentdelegation.BatchesForAssignment(assignment),
+		Interactions:      agentdelegation.ForAssignment(assignment),
 		PackageSnapshot:   assignmentMetadata[skillPackagesMetadataKey],
 		MCPSnapshot:       assignmentMetadata[agentdelegation.MetadataKey],
 		RunID:             assignment.RunID,

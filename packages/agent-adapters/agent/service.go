@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/agenthost"
+	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/hostpolicy"
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/skillpackages"
 	openlinker "github.com/OpenLinker-ai/openlinker-go"
 	"github.com/OpenLinker-ai/openlinker-plugin/packages/agent-adapters/agentexec"
@@ -142,23 +143,27 @@ type Status struct {
 }
 
 type resolvedRuntime struct {
-	config             Config
-	configPath         string
-	stateDir           string
-	url                string
-	runtimeURL         string
-	nodeID             string
-	agentToken         string
-	agentTokenSource   string
-	providerAuthSource string
-	handler            agentexec.Handler
-	workerLock         *agentModeLock
+	protectedFeatures   []string
+	interactionFeatures []string
+	config              Config
+	configPath          string
+	stateDir            string
+	url                 string
+	runtimeURL          string
+	nodeID              string
+	agentToken          string
+	agentTokenSource    string
+	providerAuthSource  string
+	handler             agentexec.Handler
+	workerLock          *agentModeLock
 }
 
 func (resolved resolvedRuntime) optionalFeatures(humanControlEnabled, observationEnabled bool) []string {
 	features := runtimeOptionalFeatures(resolved.config.ExecutionProfile, resolved.config.BrowserInteractionPolicy, humanControlEnabled, observationEnabled)
 	features = append(features, resolved.handler.SkillPackageFeatures()...)
 	features = append(features, agentdelegation.Feature, openlinker.RuntimeDelegatedRunReadFeature)
+	features = append(features, resolved.interactionFeatures...)
+	features = append(features, resolved.protectedFeatures...)
 	return features
 }
 
@@ -376,6 +381,9 @@ func (service *Service) Disable(ctx context.Context) error {
 		}
 		return runErr
 	case <-ctx.Done():
+		if drainErr != nil {
+			return errors.Join(drainErr, ctx.Err())
+		}
 		return ctx.Err()
 	}
 }
@@ -391,14 +399,50 @@ func (service *Service) Status() Status {
 	return status
 }
 
+func protectedOptions(getenv func(string) string) (hostpolicy.Options, error) {
+	if envValue(getenv, hostpolicy.ArtifactSourceEnv) != "" {
+		return hostpolicy.Options{}, errors.New("artifact text source unavailable for this provider")
+	}
+	return hostpolicy.FromEnv(func(key string) string { return envValue(getenv, key) })
+}
+
+func protectedProfile(getenv func(string) string, config Config, executable string) (hostpolicy.Options, error) {
+	policy, err := protectedOptions(getenv)
+	if err != nil || !policy.ReadOnly.Enabled() {
+		return policy, err
+	}
+	base := config.CodexBaseURL
+	if config.Provider == "claude" {
+		base = policy.ClaudeBaseURL
+	}
+	return policy.Bind(hostpolicy.Profile{
+		Provider: config.Provider, Executable: executable, Workspace: config.Workspace, Model: config.Model, Endpoint: base,
+		Additional: config.ExecutionProfile != "" && config.ExecutionProfile != "standard" || config.WebSearch || config.SessionReuse || config.BrowserNativePlugin != "" || config.BrowserSocket != "" || config.BrowserCredentialFile != "",
+	})
+}
+
 func resolveRuntime(getenv func(string) string, providerOverride, version string) (resolvedRuntime, error) {
+	return prepareRuntime(getenv, providerOverride, version, nil)
+}
+
+func NativeBinding(getenv func(string) string) (string, error) {
+	var binding string
+	if _, err := prepareRuntime(getenv, "", "", &binding); err != nil || binding == "" {
+		return "", errors.New("native binding unavailable")
+	}
+	return binding, nil
+}
+
+func prepareRuntime(getenv func(string) string, providerOverride, version string, binding *string) (resolvedRuntime, error) {
 	config, path, err := loadConfig(getenv)
 	if err != nil {
 		return resolvedRuntime{}, err
 	}
 	config.Provider = firstNonEmpty(providerOverride, envValue(getenv, "OPENLINKER_PROVIDER"), config.Provider)
-	config.OpenLinkerURL = firstNonEmpty(envValue(getenv, "OPENLINKER_URL"), envValue(getenv, "OPENLINKER_API_BASE"), config.OpenLinkerURL)
-	config.AgentID = firstNonEmpty(envValue(getenv, "OPENLINKER_AGENT_ID"), config.AgentID)
+	if binding == nil {
+		config.OpenLinkerURL = firstNonEmpty(envValue(getenv, "OPENLINKER_URL"), envValue(getenv, "OPENLINKER_API_BASE"), config.OpenLinkerURL)
+		config.AgentID = firstNonEmpty(envValue(getenv, "OPENLINKER_AGENT_ID"), config.AgentID)
+	}
 	config.Workspace = firstNonEmpty(envValue(getenv, "OPENLINKER_WORKSPACE"), config.Workspace)
 	if err := applyRuntimeEnvironment(&config, getenv); err != nil {
 		return resolvedRuntime{}, err
@@ -434,11 +478,15 @@ func resolveRuntime(getenv func(string) string, providerOverride, version string
 	if config.Provider != "codex" && config.Provider != "claude" {
 		return resolvedRuntime{}, errors.New("Agent provider must be codex or claude")
 	}
-	if config.OpenLinkerURL == "" {
-		return resolvedRuntime{}, errors.New("OPENLINKER_URL is required")
-	}
-	if !validUUID(config.AgentID) {
-		return resolvedRuntime{}, errors.New("OPENLINKER_AGENT_ID must be a lowercase UUID")
+	if binding == nil {
+		if config.OpenLinkerURL == "" {
+			return resolvedRuntime{}, errors.New("OPENLINKER_URL is required")
+		}
+		if !validUUID(config.AgentID) {
+			return resolvedRuntime{}, errors.New("OPENLINKER_AGENT_ID must be a lowercase UUID")
+		}
+	} else if config.ExecutionProfile != "standard" {
+		return resolvedRuntime{}, errors.New("native binding requires standard execution")
 	}
 	workspace, err := filepath.Abs(config.Workspace)
 	if err != nil || strings.TrimSpace(config.Workspace) == "" {
@@ -449,39 +497,58 @@ func resolveRuntime(getenv func(string) string, providerOverride, version string
 		return resolvedRuntime{}, errors.New("Agent workspace must be an existing directory")
 	}
 	config.Workspace = workspace
-	dir, err := stateDir(config, getenv)
-	if err != nil {
-		return resolvedRuntime{}, err
-	}
-	workerLock, err := acquireAgentModeLock(dir)
-	if err != nil {
-		return resolvedRuntime{}, err
-	}
+	var dir, nodeID, agentToken, agentTokenSource string
+	var workerLock *agentModeLock
 	keepLock := false
-	defer func() {
-		if !keepLock {
-			_ = workerLock.release()
+	if binding == nil {
+		dir, err = stateDir(config, getenv)
+		if err != nil {
+			return resolvedRuntime{}, err
 		}
-	}()
-	nodeID, err := loadOrCreateNodeID(dir, envValue(getenv, "OPENLINKER_NODE_ID"))
-	if err != nil {
-		return resolvedRuntime{}, err
-	}
-	agentToken, agentTokenSource, err := resolveSecret(getenv, "OPENLINKER_AGENT_TOKEN", "OPENLINKER_AGENT_TOKEN_FILE", true)
-	if err != nil {
-		return resolvedRuntime{}, err
+		workerLock, err = acquireAgentModeLock(dir)
+		if err != nil {
+			return resolvedRuntime{}, err
+		}
+		defer func() {
+			if !keepLock {
+				_ = workerLock.release()
+			}
+		}()
+		nodeID, err = loadOrCreateNodeID(dir, envValue(getenv, "OPENLINKER_NODE_ID"))
+		if err != nil {
+			return resolvedRuntime{}, err
+		}
+		agentToken, agentTokenSource, err = resolveSecret(getenv, "OPENLINKER_AGENT_TOKEN", "OPENLINKER_AGENT_TOKEN_FILE", true)
+		if err != nil {
+			return resolvedRuntime{}, err
+		}
 	}
 	providerKeyName, providerKeyFileName := "CODEX_API_KEY", "CODEX_API_KEY_FILE"
 	providerBinEnv := "OPENLINKER_CODEX_BIN"
 	if config.Provider == "claude" {
 		providerKeyName, providerKeyFileName, providerBinEnv = "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE", "OPENLINKER_CLAUDE_BIN"
 	}
-	providerKey, providerSource, err := resolveSecret(getenv, providerKeyName, providerKeyFileName, providerAPIKeyRequired(config))
+	providerBin := firstNonEmpty(envValue(getenv, providerBinEnv), config.ProviderBin, config.Provider)
+	policy, err := protectedProfile(getenv, config, providerBin)
 	if err != nil {
 		return resolvedRuntime{}, err
 	}
-	providerBin := firstNonEmpty(envValue(getenv, providerBinEnv), config.ProviderBin, config.Provider)
-	if _, err := agentexec.CheckProviderCLI(context.Background(), agentexec.ProviderConfig{Provider: config.Provider, Bin: providerBin}); err != nil {
+	if binding != nil && !policy.ReadOnly.Enabled() {
+		return resolvedRuntime{}, errors.New("native binding requires an isolated provider")
+	}
+	providerKey, providerSource, err := resolveSecret(getenv, providerKeyName, providerKeyFileName, providerAPIKeyRequired(config) || policy.ReadOnly.Enabled())
+	if err != nil {
+		return resolvedRuntime{}, err
+	}
+	cliVersion, err := agentexec.CheckProviderCLI(context.Background(), agentexec.ProviderConfig{Provider: config.Provider, Bin: providerBin})
+	if err != nil {
+		return resolvedRuntime{}, err
+	}
+	interactionFeatures, err := agentdelegation.ConfiguredInteractions(envValue(getenv, agentdelegation.InteractionEnv), config.Provider, cliVersion, config.ExecutionProfile)
+	if err != nil {
+		return resolvedRuntime{}, err
+	}
+	if err = policy.Check(config.Provider, cliVersion, config.ExecutionProfile, config.DelegationTargets); err != nil {
 		return resolvedRuntime{}, err
 	}
 	// Fail with the local cause instead of silently changing the enrolled feature set.
@@ -550,7 +617,17 @@ func resolveRuntime(getenv func(string) string, providerOverride, version string
 	if err != nil || skillCache.GroupID < 0 {
 		return resolvedRuntime{}, errors.New("OPENLINKER_SKILL_PACKAGES_GROUP_ID must be a nonnegative integer")
 	}
+	support, err := policy.Prepare(context.Background(), "plugin_readonly_v1", config.Provider, cliVersion, config.ExecutionProfile, config.DelegationTargets)
+	if err != nil {
+		return resolvedRuntime{}, err
+	}
+	if support == nil {
+		support = &hostpolicy.Support{}
+	}
 	handler, err := agentexec.NewHandler(agentexec.ProviderConfig{
+		Original: policy.Source, ClaudeBaseURL: policy.ClaudeBaseURL,
+		DelegationBatch:      support.Batch,
+		ReadOnly:             support.Client,
 		DisableSkillPackages: disableSkillPackages,
 		SkillPackageCache:    skillCache,
 		DelegationTargets:    append([]string(nil), config.DelegationTargets...),
@@ -589,8 +666,14 @@ func resolveRuntime(getenv func(string) string, providerOverride, version string
 	if err != nil {
 		return resolvedRuntime{}, err
 	}
+	if binding != nil {
+		*binding, err = policy.VerifiedBinding("plugin_readonly_v1", support)
+		return resolvedRuntime{}, err
+	}
 	resolved := resolvedRuntime{
-		config: config, configPath: path, stateDir: dir,
+		protectedFeatures:   support.Features,
+		interactionFeatures: interactionFeatures,
+		config:              config, configPath: path, stateDir: dir,
 		url: config.OpenLinkerURL, runtimeURL: strings.TrimSpace(envValue(getenv, "OPENLINKER_RUNTIME_BASE")),
 		nodeID: nodeID, agentToken: agentToken, agentTokenSource: agentTokenSource,
 		providerAuthSource: providerSource, handler: handler, workerLock: workerLock,

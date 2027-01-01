@@ -190,6 +190,71 @@ Claude Code：
 
 这会调用 `disable_agent_mode`，排空 Runtime Worker 并持久化 `enabled: false`。
 
+## 受保护的 Agent Mode 任务
+
+这些可选能力默认关闭，需要兼容的 Core、SDK 和 Plugin。使用标准执行配置和
+Codex CLI 0.180.0 或 Claude Code 2.1.358。启动 Agent Mode 宿主前设置相应环境变量。
+诊断检查配置，启动时核实提供方、本地委派代理、Broker 和选定的只读模型。Browser
+配置不登记这些能力。变更能力时按受控流程升级，或给新身份使用独立 Worker 数据目录。
+先排空在途任务，再变更配置，保留待交结果。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `OPENLINKER_AGENT_DELEGATION_BATCH=true` | 为获批准的原生父任务开放批次工具。通过 `OPENLINKER_AGENT_DELEGATION_TARGETS` 给出 2 至 32 个互异 Agent UUID，逗号分隔。 |
+| `OPENLINKER_AGENT_DELEGATION_READONLY=true` | 通过专用无状态推理通道处理批次子任务。 |
+| `OPENLINKER_AGENT_FRESH_SESSIONS=true` | 通过专用通道处理封闭的新会话和获授权的续轮。 |
+| `OPENLINKER_AGENT_PROPOSAL_FILES=true` | 按顺序接收只读输入，须先开启受保护会话。 |
+
+只有经 Core 批准的活跃父尝试可用 `delegate_batch`、`get_delegated_batch` 和
+`wait_delegated_batch`。重试须保留原键、顺序、消息和并行上下限。每组固定
+`join=all`，包含 2 至 4 个互异目标。组、每槽和旧单次调用共用 64 个键。按
+`next_seq` 补读或等待，每次等待最多 30 秒。Core 负责核清汇合结果，SDK 在重连期间
+保留原待交结果。只开子能力的宿主不能接父任务，双开时额外声明 `delegation_parent.v1`。
+
+会话和只读子任务须配置 `OPENLINKER_AGENT_READONLY_BASE_URL` 为运营者控制、
+以 `/v1` 结尾的 HTTPS 地址，`OPENLINKER_AGENT_READONLY_MODEL` 为精确模型标识，
+`OPENLINKER_AGENT_READONLY_ROOT` 为运行用户拥有的独立绝对路径，权限 0700，
+父目录须存在。请放在提供方工作区外，重启时保留。可选的
+`OPENLINKER_AGENT_READONLY_KEY_FILE` 是仅当前用户可访问的专用凭据文件。
+无密钥的回环测试可用 `http://127.0.0.1:端口/v1`。宿主启动时在本机验证隔离命令。
+每轮授权后只发一次非流式请求，Codex 以 `store:false` 调用 `POST /v1/responses`，
+Claude 调用 `POST /v1/messages`。禁用重定向，端点须关闭服务端动作、检索和记忆，
+登记前核对留存策略。
+
+普通和隔离执行使用同一 Agent 的模型、工作目录和原生命令。标准配置使用
+`OPENLINKER_CODEX_BIN` 或 `OPENLINKER_CLAUDE_BIN` 指定已核准的 arm64 二进制绝对路径。
+脚本、未知命令版本及不可用沙箱会阻止登记。`OPENLINKER_CODEX_BASE_URL`
+须与保护通道完全相同，Claude 的 `OPENLINKER_AGENT_CLAUDE_BASE_URL` 与保护地址去掉
+`/v1` 后的值相同。普通 Agent 的显式 API 凭据与受保护通道凭据分别配置。
+设置 `OPENLINKER_SKILL_PACKAGES_DISABLED=true` 和 `OPENLINKER_AGENT_SESSION_REUSE=false`。
+确认提供方实际搜索策略已关闭，保持 Browser、代理和额外规则关闭。
+
+`OPENLINKER_AGENT_INSTRUCTION_FILE` 指向工作目录下经批准的 `AGENTS.md`（Codex）
+或 `CLAUDE.md`（Claude）绝对路径。文件为非空、最多 32 KiB 的 UTF-8 文本，须可提交给模型。
+目录和文件归运行用户所有，禁止组和他人写入。软链、外部引用（含 `@`）、项目或用户额外
+指令、冲突设置会阻止登记。普通与隔离入口使用相同的 Codex 开发者指令或 Claude 系统提示，
+每次使用前复核。变更后先排空再登记。缺失或失效的绑定不能续跑保护任务。仅承接父任务的配置不变。
+
+登记前，以运行用户在目标机器上执行 `openlinker-plugin-host --native-binding`，
+不附加其他参数。使用与专门登记的标准 Agent 一致的 `OPENLINKER_AGENT_CONFIG`、实际提供方和环境。
+Codex 和 Claude 在此均需关闭会话重用。`OPENLINKER_AGENT_NODE_SESSION_ISOLATION=off`
+只适用于对应的 Agent Node 专用实例，不能用于配置 Plugin。既有原生会话和 Browser 配置保持不变。
+
+普通命令显式提供 `CODEX_API_KEY` 或 `ANTHROPIC_API_KEY`，也可改用对应的
+`_FILE`，同一凭据二选一。无需提供平台凭据。本机预检核对 CLI、原指令和受保护沙箱，
+执行本地测试交互，可能初始化私有只读根目录。它不启动 Worker，也不联系 Core 或模型服务。
+成功时标准输出只有一行，由 `native_binding.v1.` 和 64 位小写十六进制组成。
+失败返回非零状态，标准输出为空。在 Core 核准前复核输出值和配置，修改模型服务、模型、
+指令或受保护能力后重新检查。命令不能验证远端权限，也不会自动授权。
+
+专用路径在加载技能、恢复原生会话、设置 MCP 和 Browser 之前分流，随已批准指令发送本次核准的
+消息、同根已授权的纯文本历史和核验过的有序材料。子任务仅收一条消息，仅返回
+`summary`。会话启动依据绑定根、实例、策略、模型和主体。材料含正文及 1 至 3 件
+UTF-8 文本或静态 PNG，文件合计最多 10 MiB。每段与接收凭据同步落盘后才确认，
+推理前再核最终授权。暂存文件先解除目录链接，所有退出路径都会关闭文件。
+保留 `receipts` 作核对。请求发出后中断且未收到完整响应时返回
+`STOP_UNCONFIRMED`，由 Core 核实后再释放占用。
+
 ## Agent 控制工具
 
 | Tool | 用途 | 允许 Secret 参数 |
