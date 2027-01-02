@@ -284,6 +284,14 @@ func (server *Server) handle(
 		if evidence, ok := server.takeAttachmentEvidence(); ok {
 			addAttachmentEvidence(&result, evidence)
 		}
+		if structured, ok := result.StructuredContent.(map[string]any); ok && structured["status"] == "ok" {
+			encoded, err := json.Marshal(structured)
+			if err != nil {
+				result = browserErrorResult(err)
+			} else {
+				result.Content[0].Text = string(encoded)
+			}
+		}
 		response.Result = result
 	default:
 		response.Error = &rpcError{Code: -32601, Message: "Method not found"}
@@ -672,14 +680,6 @@ func observationResult(
 			MIMEType: observation.Screenshot.MIMEType,
 		})
 	}
-	// Some MCP clients (including code-mode callers iterating content) only
-	// expose text blocks to the model. Mirror the same sanitized observation,
-	// not the raw runtime response, so they can finish without a second call.
-	encoded, err := json.Marshal(structured)
-	if err != nil {
-		return browserErrorResult(err)
-	}
-	content[0].Text = string(encoded)
 	return toolResult{Content: content, StructuredContent: structured}
 }
 

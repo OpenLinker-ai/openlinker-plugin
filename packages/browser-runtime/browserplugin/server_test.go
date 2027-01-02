@@ -199,10 +199,67 @@ func TestDirectNativeServerUsesLeasePolicyAndPreflightsAttachmentEvidence(
 		evidence["browser_contract_id"] != browserprotocol.ContractID {
 		t.Fatalf("direct attachment evidence = %#v", evidence)
 	}
+	text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	expected, err := json.Marshal(structured)
+	if err != nil || text != string(expected) {
+		t.Fatalf("text-only MCP client lost validated attachment evidence: %s", text)
+	}
+	for _, private := range []string{identity.BrowserSessionID, identity.AttachmentID, identity.PrincipalScopeID, "149.0.7827.55"} {
+		if strings.Contains(text, private) {
+			t.Fatal("private attachment metadata in text observation")
+		}
+	}
 	if len(executor.actions) != 2 ||
 		executor.actions[0].Kind != browserprotocol.ActionPreflight ||
 		executor.actions[1].Kind != browserprotocol.ActionSelect {
 		t.Fatalf("direct Browser actions = %#v", executor.actions)
+	}
+}
+
+func TestTextObservationMirrorsFirstAttachmentOnly(t *testing.T) {
+	t.Parallel()
+	executor := &fakeExecutor{observation: browserprotocol.Observation{PageStateID: "page-1"}}
+	server := &Server{
+		Host:          "codex",
+		IO:            IO{Getenv: func(string) string { return "" }},
+		ClientFactory: func() (Executor, error) { return executor, nil },
+		EvidenceSupplier: func() (EvidenceSnapshot, error) {
+			preflight, _ := (&directEvidenceExecutor{}).Execute(context.Background(), browserprotocol.Action{Kind: browserprotocol.ActionPreflight})
+			return EvidenceSnapshot{
+				Environment:      *preflight.Environment,
+				BrowserSessionID: "11111111-1111-4111-8111-111111111111",
+				SessionEpoch:     1, ControlEpoch: 1,
+				BrowserInteractionPolicy:           "restricted",
+				BrowserInteractionPolicyGeneration: 1,
+				BrowserMutationOrigins:             []string{},
+				BrowserMutationOriginsSHA256:       browserprotocol.RestrictedMutationOriginsSHA256,
+			}, nil
+		},
+	}
+	for index, operation := range []string{"observe", "observe", "close", "observe"} {
+		var output bytes.Buffer
+		input := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser_session","arguments":{"operation":"` + operation + `"}}}` + "\n")
+		if err := server.Serve(context.Background(), input, &output); err != nil {
+			t.Fatal(err)
+		}
+		result := decodeResponses(t, output.String())["1"]["result"].(map[string]any)
+		text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+		if (result["isError"] == true) != (index == 3) {
+			t.Fatalf("unexpected error status at call %d", index)
+		}
+		if index >= 2 {
+			if text == "" || json.Valid([]byte(text)) {
+				t.Fatalf("unexpected error or close text: %s", text)
+			}
+			continue
+		}
+		var observed map[string]any
+		if err := json.Unmarshal([]byte(text), &observed); err != nil {
+			t.Fatal(err)
+		}
+		if (observed["attachment_evidence"] != nil) != (index == 0) || observed["page_state_id"] != "page-1" {
+			t.Fatalf("unexpected text observation: %s", text)
+		}
 	}
 }
 
