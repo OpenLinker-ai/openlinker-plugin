@@ -77,12 +77,23 @@ func Diagnose(getenv func(string) string, providerOverride string) Diagnostic {
 			binEnv, fallback, key, keyFile = "OPENLINKER_CLAUDE_BIN", "claude", "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FILE"
 		}
 		bin := firstNonEmpty(envValue(getenv, binEnv), config.ProviderBin, fallback)
-		cliVersion, binErr := agentexec.CheckProviderCLI(context.Background(), agentexec.ProviderConfig{Provider: config.Provider, Bin: bin})
+		policy, policyErr := protectedProfile(getenv, config, bin)
+		cliVersion, binErr := "", policyErr
+		if policyErr == nil {
+			cliVersion, binErr = agentexec.CheckProviderCLI(context.Background(), agentexec.ProviderConfig{Provider: config.Provider, Bin: bin})
+		}
 		check("provider_cli", binErr == nil, cliVersion, "incompatible_or_missing")
+		if value := envValue(getenv, agentdelegation.InteractionEnv); value != "" {
+			_, interactionErr := agentdelegation.ConfiguredInteractions(value, config.Provider, cliVersion, config.ExecutionProfile)
+			check("provider_interactions", interactionErr == nil, "compatible", "unsupported")
+		}
+		if policyErr != nil || policy.Enabled() {
+			check("protected_execution", policyErr == nil && policy.Check(config.Provider, cliVersion, config.ExecutionProfile, config.DelegationTargets) == nil, "configured", "unsupported")
+		}
 		if binErr != nil {
 			result.Checks["provider_cli_detail"] = boundedStatusMessage(binErr)
 		}
-		required := providerAPIKeyRequired(config)
+		required := providerAPIKeyRequired(config) || policy.ReadOnly.Enabled()
 		_, authSource, authErr := resolveSecret(getenv, key, keyFile, required)
 		check("provider_auth", authErr == nil, authSource, "invalid")
 		if required && authSource == "missing" {
