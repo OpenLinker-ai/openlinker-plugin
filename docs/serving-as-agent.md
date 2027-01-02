@@ -206,6 +206,100 @@ Claude Code:
 This calls `disable_agent_mode`, drains the Runtime Worker, and persists
 `enabled: false`.
 
+## Protected Agent Mode assignments
+
+These optional capabilities require matching Core, SDK and Plugin versions.
+They default to off. Use the standard execution profile with Codex CLI 0.180.0
+or Claude Code 2.1.358. Set them in the environment of the Agent Mode host
+before starting it. Diagnostics check the configuration. Startup verifies the
+provider, local delegation proxy, broker and any selected read-only endpoint.
+The Browser profile cannot enroll these capabilities. Use a controlled
+feature change or a separate identity with its own private Worker directory.
+Drain in-flight work and preserve pending uploads during changes.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `OPENLINKER_AGENT_DELEGATION_BATCH=true` | Offer an approved native parent the three group tools. Set `OPENLINKER_AGENT_DELEGATION_TARGETS` to two to 32 distinct comma-separated Agent UUIDs. |
+| `OPENLINKER_AGENT_DELEGATION_READONLY=true` | Accept a batch child on a dedicated stateless inference channel. |
+| `OPENLINKER_AGENT_FRESH_SESSIONS=true` | Accept a new sealed room and authorized continuations on that channel. |
+| `OPENLINKER_AGENT_PROPOSAL_FILES=true` | Enable ordered read-only inputs. Requires fresh sessions. |
+
+Only an active parent assignment approved by Core can use `delegate_batch`,
+`get_delegated_batch` and `wait_delegated_batch`. Keep the exact key, order,
+messages and parallel limits on retry. Each group has two to four different
+targets and `join=all`. The group and slots count against the same 64 keys as
+ordinary single calls. Use `next_seq` to read or wait for updates. A wait ends
+within 30 seconds. Core settles the join, and the SDK keeps the original
+pending result through reconnects. Child-only hosts cannot receive parent
+work. A dual-role host also advertises `delegation_parent.v1`.
+
+For protected rooms and children, provide `OPENLINKER_AGENT_READONLY_BASE_URL`
+as a controlled HTTPS origin ending in `/v1`, `OPENLINKER_AGENT_READONLY_MODEL`
+as an exact model ID and `OPENLINKER_AGENT_READONLY_ROOT` as a dedicated
+absolute path owned by the Runtime user with mode 0700. Its parent must
+exist. Keep it outside the provider workspace and persist it across restarts.
+The optional `OPENLINKER_AGENT_READONLY_KEY_FILE` must be an owner-only
+regular file for that endpoint. A keyless local fixture may use
+`http://127.0.0.1:PORT/v1`. The host tests the isolated command locally.
+Each authorized turn makes one non-streaming request to `POST /v1/responses`
+with `store:false` for Codex or `POST /v1/messages` for Claude. Redirects are
+disabled. Configure the endpoint for stateless inference without
+server-side actions, retrieval or memory and check its retention policy.
+
+Use the existing Agent's exact model, workspace and native executable in
+the standard profile. Set `OPENLINKER_CODEX_BIN` or `OPENLINKER_CLAUDE_BIN`
+to the absolute path of the verified arm64 binary. The host rejects scripts,
+unknown builds and unavailable sandboxes. `OPENLINKER_CODEX_BASE_URL`
+must match the protected URL exactly. For Claude, set
+`OPENLINKER_AGENT_CLAUDE_BASE_URL` to the same origin without `/v1`.
+Keep the ordinary Agent's explicit API credential separate from the
+protected channel's credential. Set `OPENLINKER_SKILL_PACKAGES_DISABLED=true`
+and `OPENLINKER_AGENT_SESSION_REUSE=false`. Disable web search in the effective
+provider settings and leave Browser, proxies and additional rules disabled.
+
+Set `OPENLINKER_AGENT_INSTRUCTION_FILE` to the approved absolute path of
+`AGENTS.md` for Codex or `CLAUDE.md` for Claude in that workspace. The file
+must be nonempty UTF-8, at most 32 KiB, and suitable for submission to the
+model. Use a directory and regular file owned by the Runtime user without
+group or other write access. Symlinks, includes (including `@`), extra
+project and user directives or conflicting settings prevent enrollment.
+Both ordinary and protected requests use the same Codex developer
+instructions or Claude system prompt. The host rechecks the source before
+each use. Drain and re-enroll after a change. A stale or absent binding
+cannot resume protected work. Parent-only enrollment remains unchanged.
+
+Run `openlinker-plugin-host --native-binding` without additional arguments
+as the Runtime user on the target machine. Use the same
+`OPENLINKER_AGENT_CONFIG`, effective provider and environment as the dedicated
+standard Agent. Codex and Claude both require session reuse off here.
+`OPENLINKER_AGENT_NODE_SESSION_ISOLATION=off` applies only to the corresponding
+dedicated Agent Node enrollment. It does not configure Plugin. Leave existing
+native sessions and Browser profiles unchanged.
+
+Supply the ordinary provider's explicit `CODEX_API_KEY` or
+`ANTHROPIC_API_KEY`, or the corresponding `_FILE` setting, never both.
+Omit platform credentials. Local preflight checks the CLI, original
+instructions and protected sandbox including a local test exchange. It can
+initialize the private read-only root. It starts no Worker and contacts
+neither Core nor the model service. Success prints a single line containing
+`native_binding.v1.` and 64 lowercase hexadecimal digits. Failure exits
+nonzero with empty stdout. Check that value and the settings before granting
+approval in Core. Recheck after changes to the model service, model,
+instructions or protected features. The command cannot verify remote access
+or grant approval.
+
+The dedicated path runs before skill loading, native session restoration,
+MCP and Browser setup. Alongside the approved instructions it sends only the message, authorized
+same-root text history and verified ordered inputs. A child receives one
+message and returns only `summary`. A room startup proof binds the root to the
+instance, policy, model and principal. A material submission contains the
+body and one to three UTF-8 or static PNG files totaling up to 10 MiB.
+The host syncs each received range and its hashed receipt before acknowledging
+it and checks final authorization before inference. Unlinked staging files
+are closed on every exit. Retain `receipts` for reconciliation. Interrupted
+execution without a complete response reports `STOP_UNCONFIRMED`, which
+requires Core reconciliation before freeing capacity.
+
 ## Agent-control tools
 
 | Tool | Purpose | Secret arguments allowed |

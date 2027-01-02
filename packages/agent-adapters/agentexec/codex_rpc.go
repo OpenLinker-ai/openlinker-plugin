@@ -17,6 +17,16 @@ var errCodexSessionMissing = codexturn.ErrSessionMissing
 // Node leaf owns the common app-server turn and cancellation lifecycle.
 func runCodexRPC(ctx context.Context, bin, workspace, sandbox, sessionID, prompt string, persistent bool, config ProviderConfig, emit func(string, any) error) (string, string, error) {
 	var beforeThread func(context.Context, *codexrpc.Client) error
+	var overrides map[string]json.RawMessage
+	if config.Original != nil {
+		overrides = map[string]json.RawMessage{}
+	}
+	if config.Original != nil {
+		if err := config.Original.Verify(); err != nil {
+			return "", "", err
+		}
+		config.Original.Codex(overrides)
+	}
 	if nativeBrowserClientEnabled(config) {
 		beforeThread = func(ctx context.Context, client *codexrpc.Client) error {
 			marketplace := codexrpc.AbsolutePathBuf(filepath.Join(config.BrowserNativePlugin, ".agents", "plugins", "marketplace.json"))
@@ -31,6 +41,7 @@ func runCodexRPC(ctx context.Context, bin, workspace, sandbox, sessionID, prompt
 		}
 	}
 	return codexturn.Run(ctx, codexturn.Config{
+		ThreadConfig: overrides,
 		Prepare: func(processCtx context.Context) (codexturn.PreparedCommand, error) {
 			return codexturn.PrepareNative(processCtx, codexturn.NativeCommand{
 				Bin: bin, Workspace: workspace, Env: config.Env, EnvAllowlist: config.EnvAllowlist,

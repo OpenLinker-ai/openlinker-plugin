@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/agentdelegation"
 	"github.com/OpenLinker-ai/openlinker-agent-node/pkg/adapters/claudepolicy"
 	"os"
 	"os/exec"
@@ -82,6 +81,12 @@ func (provider ClaudeProvider) Run(ctx context.Context, run RunContext) (openlin
 	var response claudeResponse
 	for attempt := 0; attempt < 2; attempt++ {
 		args := claudeArguments(config, permission, sessionID)
+		if config.Original != nil {
+			if err := config.Original.Verify(); err != nil {
+				return openlinker.RuntimeResult{}, err
+			}
+			args = append(args, config.Original.Claude()...)
+		}
 		if config.SkillPackageCache.Directory != "" && len(run.LoadedSkillPackages) > 0 {
 			for _, bundle := range run.LoadedSkillPackages {
 				args = append(args, "--add-dir", bundle.Directory)
@@ -96,6 +101,9 @@ func (provider ClaudeProvider) Run(ctx context.Context, run RunContext) (openlin
 		}
 		allowlist := append([]string{"ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"}, config.EnvAllowlist...)
 		command.Env = append(sanitizedEnvironment(environment, allowlist), "LC_ALL=C", "LANG=C")
+		if config.Original != nil && config.ClaudeBaseURL != "" {
+			command.Env = append(command.Env, "ANTHROPIC_BASE_URL="+config.ClaudeBaseURL)
+		}
 		command.Stdin = strings.NewReader(
 			buildPrompt(
 				"Claude Code",
@@ -182,12 +190,15 @@ func (provider ClaudeProvider) Run(ctx context.Context, run RunContext) (openlin
 
 func claudeArguments(config ProviderConfig, permission, sessionID string) []string {
 	args := []string{"--safe-mode", "--no-chrome", "--disable-slash-commands"}
+	if config.Original != nil {
+		args[0] = "--bare"
+	}
 	if nativeBrowserClientEnabled(config) {
 		args = []string{"--bare", "--no-chrome", "--plugin-dir", config.BrowserNativePlugin}
 		if len(config.skillFileRoots) > 0 || config.DelegationSocket != "" {
 			args = append(args, "--mcp-config", claudeRunMCPConfig(config))
 		}
-	} else if !browserProfileEnabled(config) && len(config.boundMCPTools) > 0 && len(config.DelegationTargets) == 0 {
+	} else if !browserProfileEnabled(config) && (len(config.boundMCPTools) > 0 || config.interactions.OffersQuestion()) && len(config.DelegationTargets) == 0 {
 		args = claudepolicy.MCPArgs(claudeRunMCPConfig(config), "", claudepolicy.BuiltinTools(config.AllowedTools, config.WebSearch))
 	} else if directMCPBrowserClientEnabled(config) || config.DelegationSocket != "" {
 		args = []string{"--bare", "--no-chrome", "--disable-slash-commands", "--strict-mcp-config", "--mcp-config", claudeRunMCPConfig(config)}
@@ -199,7 +210,7 @@ func claudeArguments(config ProviderConfig, permission, sessionID string) []stri
 	}
 	allowed := append([]string(nil), config.AllowedTools...)
 	if config.DelegationSocket != "" {
-		for _, tool := range agentdelegation.BoundToolNames(config.DelegationTargets, config.boundMCPTools) {
+		for _, tool := range config.interactions.ProviderToolNames(config.DelegationTargets, config.boundMCPTools, config.DelegationBatch) {
 			allowed = appendUniqueString(allowed, "mcp__openlinker_delegation__"+tool)
 		}
 	}

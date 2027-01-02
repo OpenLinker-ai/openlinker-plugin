@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/OpenLinker-ai/openlinker-plugin/internal/pluginhost/agent"
 	"github.com/OpenLinker-ai/openlinker-plugin/internal/pluginhost/buildinfo"
@@ -17,6 +18,20 @@ import (
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	if getenv == nil {
 		getenv = os.Getenv
+	}
+	for _, arg := range args {
+		if arg != "--native-binding" && !strings.HasPrefix(arg, "--native-binding=") {
+			continue
+		}
+		if len(args) == 1 && arg == "--native-binding" {
+			if token, err := agentapp.NativeBinding(getenv); err == nil {
+				if _, err := fmt.Fprintln(stdout, token); err == nil {
+					return 0
+				}
+			}
+		}
+		fmt.Fprintln(stderr, "native binding unavailable")
+		return 1
 	}
 	streams := shared.IO{Stdin: stdin, Stdout: stdout, Stderr: stderr, Getenv: getenv}
 	opts := shared.DefaultGlobalOptions(getenv)
