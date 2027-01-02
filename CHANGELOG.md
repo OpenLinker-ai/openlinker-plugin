@@ -6,13 +6,19 @@ CLI release and cross-platform installation matrix pass.
 
 ## Unreleased
 
-- Pin Go SDK `v0.2.1-0.20261108071305-2c5fa0b19319` (openlinker-go main
-  `2c5fa0b1`) and Agent Node protocol leaves
-  `v0.2.1-rc.4.0.20261108073824-a70f1cbf75a7` (agent-node main `a70f1cbf`), and
+- Pin Go SDK `v0.2.1-0.20270101182927-44d9ef0f2ac2` (openlinker-go main
+  `44d9ef0f`) and Agent Node protocol leaves
+  `v0.2.1-rc.8.0.20270101190659-ddc72dd3fff9` (agent-node main `ddc72dd3`), and
   the Provider image SDK pin to match. The host gains the SDK's registration
   journal durability/replay fixes and Runtime Worker hardening.
-- Lock the caller CLI to the public `v0.2.0-rc.20` test release (built on the
-  same SDK pin) and the native host to the public `v0.2.4-rc.4` test release.
+- Show validated Browser attachment evidence to MCP clients that read only text
+  results.
+- Add optional user questions and approvals, batch delegation and isolated
+  read-only turns. They are off by default; the default Runtime features are
+  unchanged. See [Serving as an Agent](docs/serving-as-agent.md).
+- Lock the native host to the public `v0.2.4-rc.7` test release. The caller CLI
+  stays locked to the public `v0.2.0-rc.20` test release, which uses the earlier
+  SDK pin `2c5fa0b1`.
 
 ## v0.2.3 — 2026-10-05 (Native delivery)
 
